@@ -1,0 +1,7 @@
+Django>=6.1,<6.2
+PyMySQL
+openpyxl
+httpx
+python-dotenv
+cos-python-sdk-v5
+gunicorn

@@ -1,0 +1,193 @@
+{% extends "studio/base.html" %}
+{% load studio_tags %}
+{% block title %}批次 {{ batch.id }} · 批量主图{% endblock %}
+{% block content %}
+  <div class="section-head">
+    <div>
+      <p class="kicker" style="margin-bottom: 4px;">批次 #{{ batch.id }}</p>
+      <h2>{{ batch.filename }}</h2>
+    </div>
+    <div class="row">
+      <a class="button ghost" href="{% url 'batch_list' %}">返回</a>
+      <a class="button" href="{% url 'batch_export' batch.id %}">导出 Excel</a>
+      <form id="retry-failed" method="post" action="{% url 'retry_failed' batch.id %}" {% if not progress.failed %}hidden{% endif %}>
+        {% csrf_token %}
+        <button class="button" type="submit">重试失败项</button>
+      </form>
+      <div class="config">
+        <button type="button" class="button ghost" id="config-toggle">配置</button>
+        <form id="config-panel" class="config-panel" method="post" action="{% url 'batch_model' batch.id %}" hidden>
+          {% csrf_token %}
+          <label>生图模型
+            <select class="model-select" name="model" aria-label="生图模型">
+              {% include "studio/model_options.html" with selected=batch.image_model %}
+            </select>
+          </label>
+          <button type="submit">保存</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  <section class="deck">
+    <article class="tile wide">
+      <div class="label">出图进度</div>
+      <strong><span id="done">{{ progress.succeeded }}</span> <span class="sub">/ <span id="total">{{ progress.total }}</span></span></strong>
+      <div class="bar"><span id="bar" style="width: {% if progress.total %}{% widthratio progress.succeeded progress.total 100 %}{% else %}0{% endif %}%;"></span></div>
+      <p class="sub" id="cursor" style="margin: 10px 0 0;">ASIN {{ progress.asin_done }} / {{ progress.asin_total }}{% if progress.current_asin %}，当前 {{ progress.current_asin }}（第 {{ progress.current_index }} 个）。中断后从这一行继续。{% elif progress.failed %}，这一批已结束，还有 {{ progress.failed }} 张失败。{% else %}，这一批已经跑完。{% endif %}</p>
+    </article>
+    <article class="tile">
+      <div class="label">状态</div>
+      <strong style="font-size: 22px;"><span class="pill {{ batch.status }}" id="batch-status">{{ batch.get_status_display }}</span></strong>
+    </article>
+    <article class="tile">
+      <div class="label">失败</div>
+      <strong id="failed">{{ progress.failed }}</strong>
+    </article>
+    <article class="tile">
+      <div class="label">ASIN</div>
+      <strong>{{ progress.asin_done }}<span class="sub"> / {{ progress.asin_total }}</span></strong>
+    </article>
+  </section>
+  <p class="fine" style="margin: 0 0 12px;">从左到右是父 ASIN、原图、图1、图2……张数按表格里的生成张数。浅色底、左侧红线的那一行是当前排队位置。</p>
+  <section class="sheet">
+    <table>
+      <thead>
+        <tr>
+          <th>父ASIN</th>
+          <th>原图</th>
+          {% for slot in slots %}
+            <th>图{{ slot }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for product in products %}
+          <tr data-product="{{ product.id }}" {% if progress.current_asin == product.parent_asin %}class="is-current"{% endif %}>
+            <td class="asin">
+              <strong class="asin-code">{{ product.parent_asin }}</strong>
+              <div class="caption">
+                <span class="pill {{ product.vision_status }}" data-vision="{{ product.id }}">{{ product.get_vision_status_display }}</span>
+                <div class="error" data-vision-error="{{ product.id }}">{% if product.vision_status == 'failed' %}{{ product.vision_error }}{% endif %}</div>
+                <form method="post" action="{% url 'retry_vision' product.id %}" data-vision-retry="{{ product.id }}" {% if product.vision_status != 'failed' %}hidden{% endif %}>
+                  {% csrf_token %}
+                  <button class="small" type="submit">重试识图</button>
+                </form>
+              </div>
+            </td>
+            <td>
+              {% if product.source_image_url %}
+                <button type="button" class="preview" data-preview="{{ product.source_image_url }}">
+                  <img class="thumb" alt="原图" loading="lazy" src="{{ product.source_image_url }}">
+                </button>
+              {% else %}
+                <div class="frame-empty">无原图</div>
+              {% endif %}
+            </td>
+            {% for slot in slots %}
+              {% with task=product.task_map|get_item:slot %}
+                <td class="cell" {% if task %}data-task="{{ task.id }}"{% endif %}>
+                  {% if task %}
+                    <div class="frame">
+                      <button type="button" class="preview" data-role="link" data-preview="{{ task.image_url }}" {% if not task.image_url %}hidden{% endif %}>
+                        <img class="thumb" alt="图{{ slot }}" data-role="img" loading="lazy" decoding="async" {% if task.image_url %}src="{{ task.image_url }}"{% endif %}>
+                      </button>
+                      <div class="frame-empty" data-role="placeholder" {% if task.image_url %}hidden{% endif %}>等待</div>
+                      <div class="caption">
+                        <span class="pill {{ task.status }}" data-role="status">{{ task.get_status_display }}</span>
+                        <div class="error" data-role="error">{% if task.status == 'failed' or task.status == 'violation' %}{{ task.error }}{% endif %}</div>
+                        <form method="post" action="{% url 'retry_task' task.id %}" data-role="retry" {% if not task.prompt or task.status != 'failed' and task.status != 'violation' %}hidden{% endif %}>
+                          {% csrf_token %}
+                          <button class="small" type="submit">重试</button>
+                        </form>
+                      </div>
+                    </div>
+                  {% else %}
+                    <div class="frame-empty">—</div>
+                  {% endif %}
+                </td>
+              {% endwith %}
+            {% endfor %}
+          </tr>
+        {% empty %}
+          <tr><td colspan="{{ slots|length|add:2 }}" class="fine">这个批次没有 ASIN。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% include "studio/pager.html" with page=page page_param="page" query_base=query_base %}
+  <script>
+    const configToggle = document.getElementById("config-toggle");
+    const configPanel = document.getElementById("config-panel");
+    if (configToggle && configPanel) {
+      configToggle.addEventListener("click", function () {
+        configPanel.hidden = !configPanel.hidden;
+      });
+    }
+    const progressUrl = "{% url 'batch_progress' batch.id %}?page={{ page.number }}";
+    function setPill(node, status, label) {
+      node.textContent = label;
+      node.className = "pill " + status;
+    }
+    function apply(data) {
+      document.getElementById("done").textContent = data.succeeded;
+      document.getElementById("failed").textContent = data.failed;
+      const retryFailed = document.getElementById("retry-failed");
+      if (retryFailed) retryFailed.hidden = !data.failed;
+      document.getElementById("total").textContent = data.total;
+      setPill(document.getElementById("batch-status"), data.status, data.status_label);
+      const width = data.total ? Math.round(data.succeeded / data.total * 100) : 0;
+      document.getElementById("bar").style.width = width + "%";
+      const cursor = document.getElementById("cursor");
+      if (cursor) {
+        cursor.textContent = data.current_asin
+          ? "ASIN " + data.asin_done + " / " + data.asin_total + "，当前 " + data.current_asin + "（第 " + data.current_index + " 个）。中断后从这一行继续。"
+          : data.failed
+            ? "ASIN " + data.asin_done + " / " + data.asin_total + "，这一批已结束，还有 " + data.failed + " 张失败。"
+            : "ASIN " + data.asin_done + " / " + data.asin_total + "，这一批已经跑完。";
+      }
+      data.products.forEach(function (product) {
+        const row = document.querySelector('[data-product="' + product.id + '"]');
+        if (row) row.classList.toggle("is-current", product.asin === data.current_asin);
+        const vision = document.querySelector('[data-vision="' + product.id + '"]');
+        if (vision) setPill(vision, product.vision_status, product.vision_label);
+        const visionError = document.querySelector('[data-vision-error="' + product.id + '"]');
+        if (visionError) visionError.textContent = product.vision_status === "failed" ? product.vision_error : "";
+        const visionRetry = document.querySelector('[data-vision-retry="' + product.id + '"]');
+        if (visionRetry) visionRetry.hidden = product.vision_status !== "failed";
+        product.tasks.forEach(function (task) {
+          const cell = document.querySelector('[data-task="' + task.id + '"]');
+          if (!cell) return;
+          const status = cell.querySelector('[data-role="status"]');
+          if (status) setPill(status, task.status, task.label);
+          const error = cell.querySelector('[data-role="error"]');
+          if (error) error.textContent = (task.status === "failed" || task.status === "violation") ? task.error : "";
+          const link = cell.querySelector('[data-role="link"]');
+          const image = cell.querySelector('[data-role="img"]');
+          const placeholder = cell.querySelector('[data-role="placeholder"]');
+          if (task.image && image) {
+            if (image.getAttribute("src") !== task.image) image.src = task.image;
+            if (link) {
+              link.dataset.preview = task.image;
+              link.hidden = false;
+            }
+            if (placeholder) placeholder.hidden = true;
+          }
+          const form = cell.querySelector('[data-role="retry"]');
+          if (form) form.hidden = !task.can_retry;
+        });
+      });
+      return data.active;
+    }
+    async function tick() {
+      try {
+        const response = await fetch(progressUrl, {headers: {"Accept": "application/json"}});
+        if (!response.ok) throw new Error("progress");
+        const active = apply(await response.json());
+        if (active) setTimeout(tick, 2000);
+      } catch (error) {
+        setTimeout(tick, 4000);
+      }
+    }
+    tick();
+  </script>
+{% endblock %}

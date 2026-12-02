@@ -1,0 +1,253 @@
+{% extends "studio/base.html" %}
+{% block title %}批次列表 · 批量主图{% endblock %}
+{% block content %}
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="kicker">Studio</p>
+      <h1>上传导入表</h1>
+      <p>表头需要包含生成张数、父ASIN、标题、描述、五点描述、主图。，识图 5 路、生图 20 路。</p>
+    </div>
+    <form class="stage" method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      <label class="drop">
+        <input type="file" name="file" accept=".xlsx" required>
+        <strong>选择 Excel，或把文件拖进来</strong>
+        <span id="file-name">仅支持 .xlsx</span>
+      </label>
+      <div class="stage-actions">
+        <span class="fine">一行一个父 ASIN，生成张数决定图1、图2……</span>
+        <span class="row">
+          <select class="model-select" name="model" aria-label="生图模型">
+            {% include "studio/model_options.html" with selected=default_image_model %}
+          </select>
+          <button type="submit">导入并排队</button>
+        </span>
+      </div>
+    </form>
+  </section>
+
+  <form class="finder" method="get">
+    <label>ASIN 或批次名称
+      <input type="search" name="q" value="{{ query }}" placeholder="例如 B0XXXX 或 asin产品列表4.xlsx">
+    </label>
+    <div class="range" data-range>
+      <span>时间</span>
+      <button type="button" class="range-button" data-range-open>选择时间</button>
+      <input type="hidden" name="from" value="{{ date_from }}">
+      <input type="hidden" name="to" value="{{ date_to }}">
+      <div class="range-panel" data-range-panel hidden>
+        <div class="range-nav">
+          <button type="button" data-month="-1" aria-label="上个月">‹</button>
+          <strong data-month-label></strong>
+          <button type="button" data-month="1" aria-label="下个月">›</button>
+        </div>
+        <p class="range-hint">先点开始日期，再点结束日期</p>
+        <div class="range-grid" data-range-grid></div>
+        <div class="range-foot">
+          <button type="button" class="range-clear" data-range-clear>清空</button>
+        </div>
+      </div>
+    </div>
+    <span class="finder-actions">
+      <button type="submit">搜索</button>
+      {% if searching %}<a class="button ghost" href="{% url 'batch_list' %}">清除</a>{% endif %}
+    </span>
+  </form>
+
+  {% if asin_groups %}
+    <div class="section-head">
+      <h2>ASIN</h2>
+      <span class="fine">同一 ASIN 的多次生成放在一起，最晚的在最上面</span>
+    </div>
+    <div class="hit-list">
+      {% for group in asin_groups %}
+        <article class="hit">
+          <div class="hit-head">
+            <h3>{{ group.asin }}</h3>
+            <span class="fine">{{ group.products|length }} 次生成</span>
+          </div>
+          {% for product in group.products %}
+            <div class="generation">
+              <div class="meta">
+                <a href="{% url 'batch_detail' product.batch.id %}">{{ product.batch.filename }}</a>
+                <span>{{ product.batch.created_at|date:"Y-m-d H:i" }}</span>
+              </div>
+              <div class="hit-strip">
+                <figure>
+                  {% if product.source_image_url %}
+                    <button type="button" class="preview" data-preview="{{ product.source_image_url }}">
+                      <img class="thumb" alt="原图" loading="lazy" src="{{ product.source_image_url }}">
+                    </button>
+                  {% else %}
+                    <div class="frame-empty">无原图</div>
+                  {% endif %}
+                  <figcaption>原图</figcaption>
+                </figure>
+                {% for task in product.tasks.all %}
+                  <figure>
+                    {% if task.image_url %}
+                      <button type="button" class="preview" data-preview="{{ task.image_url }}">
+                        <img class="thumb" alt="图{{ task.slot }}" loading="lazy" src="{{ task.image_url }}">
+                      </button>
+                    {% else %}
+                      <div class="frame-empty">{{ task.get_status_display }}</div>
+                    {% endif %}
+                    <figcaption>图{{ task.slot }}</figcaption>
+                  </figure>
+                {% endfor %}
+              </div>
+            </div>
+          {% endfor %}
+        </article>
+      {% endfor %}
+    </div>
+    {% include "studio/pager.html" with page=asin_page page_param="asin_page" query_base=asin_query_base %}
+  {% endif %}
+
+  {% if batches %}
+    <div class="section-head">
+      <h2>批次</h2>
+      <span class="fine">点开一张卡片看原图和图1、图2</span>
+    </div>
+    <div class="batch-grid">
+      {% for batch in batches %}
+        <a class="batch" href="{% url 'batch_detail' batch.id %}">
+          <div class="batch-top">
+            <span class="mark">#{{ batch.id }}</span>
+            <span class="pill {{ batch.status }}">{{ batch.get_status_display }}</span>
+          </div>
+          <h3>{{ batch.filename }}</h3>
+          <div class="meter"><span style="width: {% if batch.stats.total %}{% widthratio batch.stats.succeeded batch.stats.total 100 %}{% else %}0{% endif %}%;"></span></div>
+          <div class="meta">
+            <span>{{ batch.stats.asins }} 个 ASIN</span>
+            <span>{{ batch.stats.succeeded }} / {{ batch.stats.total }}{% if batch.stats.failed %} · 失败 {{ batch.stats.failed }}{% endif %}</span>
+            <span>{{ batch.created_at|date:"m-d H:i" }}</span>
+          </div>
+        </a>
+      {% endfor %}
+    </div>
+    {% include "studio/pager.html" with page=batch_page page_param="page" query_base=batch_query_base %}
+  {% elif not asin_groups and searching %}
+    <div class="empty">没有找到匹配的 ASIN 或批次。</div>
+  {% elif not asin_groups %}
+    <div class="empty">
+      <div class="empty-sheet" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      还没有批次。导入第一张表后，队列会出现在这里。
+    </div>
+  {% endif %}
+  <script>
+    const fileInput = document.querySelector(".drop input");
+    const fileName = document.getElementById("file-name");
+    const drop = document.querySelector(".drop");
+    fileInput.addEventListener("change", function () {
+      fileName.textContent = this.files[0] ? this.files[0].name : "仅支持 .xlsx";
+    });
+    drop.addEventListener("dragover", function (event) { event.preventDefault(); });
+    drop.addEventListener("drop", function (event) {
+      event.preventDefault();
+      if (!event.dataTransfer.files.length) return;
+      fileInput.files = event.dataTransfer.files;
+      fileName.textContent = event.dataTransfer.files[0].name;
+    });
+
+    const range = document.querySelector("[data-range]");
+    const fromInput = range.querySelector('input[name="from"]');
+    const toInput = range.querySelector('input[name="to"]');
+    const openButton = range.querySelector("[data-range-open]");
+    const panel = range.querySelector("[data-range-panel]");
+    const grid = range.querySelector("[data-range-grid]");
+    const monthLabel = range.querySelector("[data-month-label]");
+    const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
+    let cursor = new Date();
+    let start = null;
+    let end = null;
+
+    function parseDay(value) {
+      const matched = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+      if (!matched) return null;
+      return new Date(Number(matched[1]), Number(matched[2]) - 1, Number(matched[3]));
+    }
+    function formatDay(day) {
+      const month = String(day.getMonth() + 1).padStart(2, "0");
+      const date = String(day.getDate()).padStart(2, "0");
+      return day.getFullYear() + "-" + month + "-" + date;
+    }
+    function refreshLabel() {
+      if (start && end) openButton.textContent = formatDay(start) + " 至 " + formatDay(end);
+      else if (start) openButton.textContent = formatDay(start) + " 至 …";
+      else openButton.textContent = "选择时间";
+    }
+    function renderMonth() {
+      monthLabel.textContent = cursor.getFullYear() + "年" + (cursor.getMonth() + 1) + "月";
+      grid.replaceChildren();
+      weekdays.forEach(function (name) {
+        const label = document.createElement("span");
+        label.textContent = name;
+        grid.appendChild(label);
+      });
+      const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
+      const lead = (first.getDay() + 6) % 7;
+      for (let blank = 0; blank < lead; blank += 1) grid.appendChild(document.createElement("span"));
+      const days = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0).getDate();
+      for (let date = 1; date <= days; date += 1) {
+        const day = new Date(cursor.getFullYear(), cursor.getMonth(), date);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = String(date);
+        const key = formatDay(day);
+        const fromKey = start ? formatDay(start) : "";
+        const toKey = end ? formatDay(end) : "";
+        if (key === fromKey || key === toKey) button.classList.add("is-end");
+        else if (fromKey && toKey && key > fromKey && key < toKey) button.classList.add("is-in");
+        button.addEventListener("click", function (event) {
+          event.stopPropagation();
+          pick(day);
+        });
+        grid.appendChild(button);
+      }
+    }
+    function pick(day) {
+      if (!start || end) {
+        start = day;
+        end = null;
+        toInput.value = "";
+      } else if (formatDay(day) < formatDay(start)) {
+        end = start;
+        start = day;
+      } else {
+        end = day;
+      }
+      fromInput.value = start ? formatDay(start) : "";
+      toInput.value = end ? formatDay(end) : "";
+      refreshLabel();
+      renderMonth();
+      if (end) panel.hidden = true;
+    }
+    start = parseDay(fromInput.value);
+    end = parseDay(toInput.value);
+    if (start) cursor = new Date(start.getFullYear(), start.getMonth(), 1);
+    refreshLabel();
+    openButton.addEventListener("click", function () {
+      panel.hidden = !panel.hidden;
+      if (!panel.hidden) renderMonth();
+    });
+    range.querySelectorAll("[data-month]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        cursor = new Date(cursor.getFullYear(), cursor.getMonth() + Number(button.dataset.month), 1);
+        renderMonth();
+      });
+    });
+    range.querySelector("[data-range-clear]").addEventListener("click", function () {
+      start = null;
+      end = null;
+      fromInput.value = "";
+      toInput.value = "";
+      refreshLabel();
+      renderMonth();
+    });
+    document.addEventListener("click", function (event) {
+      const path = event.composedPath ? event.composedPath() : [];
+      if (path.indexOf(range) === -1 && !range.contains(event.target)) panel.hidden = true;
+    });
+  </script>
+{% endblock %}

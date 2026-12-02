@@ -1,0 +1,11 @@
+{% if page and page.paginator.num_pages > 1 %}
+  <nav class="pager" aria-label="分页">
+    {% if page.has_previous %}
+      <a class="button ghost" href="?{% if query_base %}{{ query_base }}&{% endif %}{{ page_param }}={{ page.previous_page_number }}">上一页</a>
+    {% endif %}
+    <span class="fine">第 {{ page.number }} / {{ page.paginator.num_pages }} 页，共 {{ page.paginator.count }} 条</span>
+    {% if page.has_next %}
+      <a class="button ghost" href="?{% if query_base %}{{ query_base }}&{% endif %}{{ page_param }}={{ page.next_page_number }}">下一页</a>
+    {% endif %}
+  </nav>
+{% endif %}
