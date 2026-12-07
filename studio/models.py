@@ -1,13 +1,17 @@
 from django.db import models
 
+# 显示名必须等于接口 model 字段，选什么就调什么。
 IMAGE_MODEL_CHOICES = [
-    ('nano-banana-2', 'image 2.5'),
-    ('nano-banana-fast', 'image 2.5 fast'),
-    ('nano-banana-2.1', 'nano-banana 2.1'),
-    ('nano-banana', 'nano-banana'),
-    ('nano-banana-pro', 'nano-banana pro'),
-    ('nano-banana-pro-vip', 'nano-banana pro vip'),
-    ('nano-banana-pro-4k-vip', 'nano-banana pro 4k vip'),
+    ('nano-banana-2', 'nano-banana-2'),
+    ('nano-banana-fast', 'nano-banana-fast'),
+    ('nano-banana-2.1', 'nano-banana-2.1'),
+    ('nano-banana-2-lite', 'nano-banana-2-lite'),
+    ('nano-banana-pro', 'nano-banana-pro'),
+    ('nano-banana-pro-vip', 'nano-banana-pro-vip'),
+    ('nano-banana-pro-4k-vip', 'nano-banana-pro-4k-vip'),
+    ('gpt-image-2.5', 'gpt-image-2.5'),
+    ('gpt-image-2.5-sunburst', 'gpt-image-2.5-sunburst'),
+    ('gpt-image-2.5-flare', 'gpt-image-2.5-flare'),
 ]
 DEFAULT_IMAGE_MODEL = 'nano-banana-2'
 

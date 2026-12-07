@@ -5,7 +5,7 @@
     <div class="hero-copy">
       <p class="kicker">Studio</p>
       <h1>上传导入表</h1>
-      <p>表头需要包含生成张数、父ASIN、标题、描述、五点描述、主图。，识图 5 路、生图 20 路。</p>
+      <p>表头需要包含生成张数、父ASIN、标题、描述、五点描述、主图。识图与生图各 20 路并发。</p>
     </div>
     <form class="stage" method="post" enctype="multipart/form-data">
       {% csrf_token %}
@@ -23,6 +23,7 @@
           <button type="submit">导入并排队</button>
         </span>
       </div>
+      <p class="fine" style="margin: 10px 0 0;">下拉显示的就是接口 model 名，选哪个就调用哪个。</p>
     </form>
   </section>
 

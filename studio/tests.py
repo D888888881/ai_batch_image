@@ -677,18 +677,22 @@ class DownloadPathTests(TestCase):
             return Response()
 
         with patch('studio.services.grsai.httpx.post', side_effect=post):
-            with self.settings(GRSAI_API_KEY='test-key'):
+            with self.settings(GRSAI_API_KEY='test-key', GRSAI_MODEL='nano-banana-2'):
                 remote_id, url = grsai.submit(
                     'a moon pillow',
+                    model='nano-banana-2',
                     reference_url='https://example.com/moon.jpg',
                 )
         self.assertEqual(remote_id, 'job-1')
         self.assertEqual(url, '')
+        self.assertEqual(captured['json']['model'], 'nano-banana-2')
         self.assertEqual(captured['json']['images'], ['https://example.com/moon.jpg'])
 
         with patch('studio.services.grsai.httpx.post', side_effect=post):
             with self.settings(GRSAI_API_KEY='test-key'):
-                grsai.submit('a moon pillow', reference_url='')
+                grsai.submit('a moon pillow', model='gpt-image-2.5', reference_url='')
+        self.assertEqual(captured['json']['model'], 'gpt-image-2.5')
+        self.assertEqual(captured['json']['aspectRatio'], '1024x1024')
         self.assertNotIn('images', captured['json'])
 
     def test_extension_from_content_type(self):

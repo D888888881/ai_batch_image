@@ -434,7 +434,12 @@ def process_image(task_id, token):
             ):
                 refresh_batch(task.product.batch_id)
             return
-        logger.info('生图 %s 图%s', task.product.parent_asin, task.slot)
+        logger.info(
+            '生图 %s 图%s 模型 %s',
+            task.product.parent_asin,
+            task.slot,
+            task.product.batch.image_model or settings.GRSAI_MODEL,
+        )
         remote_id = task.remote_id
         ready_url = _temporary_url(task.result_url)
         local = _saved_file(task)
@@ -539,7 +544,7 @@ def run_loop(stop_event):
     vision_futures = {}
     image_futures = {}
     logger.info(
-        '工人启动，识图并发 %s，生图并发 %s，模型 %s',
+        '工人启动，识图并发 %s，生图并发 %s；每批按批次所选模型出图，默认 %s',
         settings.VISION_CONCURRENCY,
         settings.GEN_CONCURRENCY,
         settings.GRSAI_MODEL,

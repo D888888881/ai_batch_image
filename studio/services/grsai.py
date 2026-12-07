@@ -47,15 +47,35 @@ def _first_url(payload):
     return ''
 
 
+GPT_PIXELS = {
+    '1K': '1024x1024',
+    '2K': '2048x2048',
+    '4K': '2880x2880',
+}
+
+
+def _is_gpt_image(model):
+    return str(model or '').startswith('gpt-image')
+
+
 def submit(prompt, model=None, reference_url=None):
     """提交生图。有原图链接时作为参考图，让外形和颜色跟着原图走。"""
+    chosen = (model or settings.GRSAI_MODEL or '').strip()
     body = {
-        'model': model or settings.GRSAI_MODEL,
+        'model': chosen,
         'prompt': prompt,
-        'aspectRatio': settings.GRSAI_ASPECT_RATIO,
-        'imageSize': settings.GRSAI_IMAGE_SIZE,
         'replyType': 'async',
     }
+    if _is_gpt_image(chosen):
+        # GPT Image 系列用像素尺寸，不接受 1:1 这种比例写法。
+        size = str(settings.GRSAI_IMAGE_SIZE or '1K').upper()
+        if chosen == 'gpt-image-2.5':
+            size = '1K'
+        body['aspectRatio'] = GPT_PIXELS.get(size, GPT_PIXELS['1K'])
+        body['quality'] = 'auto'
+    else:
+        body['aspectRatio'] = settings.GRSAI_ASPECT_RATIO
+        body['imageSize'] = settings.GRSAI_IMAGE_SIZE
     reference = str(reference_url or '').strip()
     if reference.startswith(('http://', 'https://')):
         body['images'] = [reference]
