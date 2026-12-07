@@ -377,9 +377,11 @@ class QueueTests(TestCase):
         }
         with (
             patch('studio.services.worker.close_old_connections'),
-            patch('studio.services.worker.vision.analyze', return_value=brief),
+            patch('studio.services.worker.vision.analyze', return_value=brief) as analyze,
         ):
             process_vision(*claimed)
+        analyze.assert_called_once()
+        self.assertEqual(analyze.call_args.kwargs.get('model'), self.batch.vision_model)
         product = Product.objects.get(pk=claimed[0])
         self.assertEqual(product.vision_status, Product.VisionStatus.SUCCEEDED)
         prompts = list(product.tasks.order_by('slot').values_list('prompt', flat=True))
@@ -500,13 +502,19 @@ class QueueTests(TestCase):
         task.result_url = 'https://temp.example/kept.jpg'
         task.attempts = 8
         task.save()
-        response = self.client.post(reverse('retry_failed', args=[self.batch.id]))
+        response = self.client.post(reverse('retry_failed', args=[self.batch.id]), {
+            'vision_model': 'gpt-5-nano',
+            'image_model': 'gpt-image-2.5',
+        })
         self.assertRedirects(response, reverse('batch_detail', args=[self.batch.id]))
         task.refresh_from_db()
+        self.batch.refresh_from_db()
         self.assertEqual(task.status, ImageTask.Status.SUBMITTED)
         self.assertEqual(task.remote_id, 'remote-9')
         self.assertEqual(task.result_url, 'https://temp.example/kept.jpg')
         self.assertEqual(task.attempts, 0)
+        self.assertEqual(self.batch.vision_model, 'gpt-5-nano')
+        self.assertEqual(self.batch.image_model, 'gpt-image-2.5')
 
 
 class PageTests(TestCase):
@@ -515,8 +523,14 @@ class PageTests(TestCase):
             HEADER,
             [2, 'B0PAGE0001', 'Lamp', 'A lamp', 'soft', 'https://example.com/lamp.jpg'],
         ])
-        response = self.client.post(reverse('batch_list'), {'file': _uploaded(payload)})
+        response = self.client.post(reverse('batch_list'), {
+            'file': _uploaded(payload),
+            'vision_model': 'gpt-5.4-nano-2026-03-17',
+            'image_model': 'nano-banana-2',
+        })
         batch = Batch.objects.get()
+        self.assertEqual(batch.vision_model, 'gpt-5.4-nano-2026-03-17')
+        self.assertEqual(batch.image_model, 'nano-banana-2')
         self.assertRedirects(response, reverse('batch_detail', args=[batch.id]))
 
         detail = self.client.get(reverse('batch_detail', args=[batch.id]))

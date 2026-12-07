@@ -1,0 +1,3 @@
+{% for value, label in vision_models %}
+  <option value="{{ value }}" {% if value == selected %}selected{% endif %}>{{ label }}</option>
+{% endfor %}

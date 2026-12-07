@@ -240,16 +240,18 @@ def _fail_vision(product_id, token, message):
 def process_vision(product_id, token):
     close_old_connections()
     try:
-        product = Product.objects.get(pk=product_id)
+        product = Product.objects.select_related('batch').get(pk=product_id)
         if product.locked_by != token:
             return
-        logger.info('识图 %s', product.parent_asin)
+        vision_model = product.batch.vision_model or settings.VISION_MODEL
+        logger.info('识图 %s 模型 %s', product.parent_asin, vision_model)
         with heartbeat(lambda: _extend_product(product_id, token)) as beat:
             brief = vision.analyze(
                 product.source_image_url,
                 product.title,
                 product.description,
                 product.bullets,
+                model=vision_model,
             )
             if not beat.ok():
                 return

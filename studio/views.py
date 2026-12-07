@@ -9,22 +9,54 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from studio.models import DEFAULT_IMAGE_MODEL, IMAGE_MODEL_CHOICES, Batch, ImageTask, Product
+from studio.models import (
+    DEFAULT_IMAGE_MODEL,
+    DEFAULT_VISION_MODEL,
+    IMAGE_MODEL_CHOICES,
+    VISION_MODEL_CHOICES,
+    Batch,
+    ImageTask,
+    Product,
+)
 from studio.services.excel_io import ImportError, export_batch, import_workbook, task_display_url
 from studio.services.worker import _saved_file, _temporary_url, refresh_batch
 
 FAILED_IMAGE = {ImageTask.Status.FAILED, ImageTask.Status.VIOLATION}
 OPEN_VISION = {Product.VisionStatus.PENDING, Product.VisionStatus.RUNNING}
-ALLOWED_MODELS = {value for value, _label in IMAGE_MODEL_CHOICES}
+ALLOWED_IMAGE_MODELS = {value for value, _label in IMAGE_MODEL_CHOICES}
+ALLOWED_VISION_MODELS = {value for value, _label in VISION_MODEL_CHOICES}
 BATCH_PAGE_SIZE = 40
 PRODUCT_PAGE_SIZE = 20
 ASIN_PAGE_SIZE = 20
 
 
 def _clean_model(value):
-    if value in ALLOWED_MODELS:
+    if value in ALLOWED_IMAGE_MODELS:
         return value
     return DEFAULT_IMAGE_MODEL
+
+
+def _clean_vision_model(value):
+    if value in ALLOWED_VISION_MODELS:
+        return value
+    return DEFAULT_VISION_MODEL
+
+
+def _apply_batch_models(batch, request):
+    """导入或重试时，按表单更新这一批的识图模型和生图模型。"""
+    image_value = request.POST.get('image_model', request.POST.get('model'))
+    vision_value = request.POST.get('vision_model')
+    fields = []
+    if image_value is not None:
+        batch.image_model = _clean_model(image_value)
+        fields.append('image_model')
+    if vision_value is not None:
+        batch.vision_model = _clean_vision_model(vision_value)
+        fields.append('vision_model')
+    if fields:
+        fields.append('updated_at')
+        batch.save(update_fields=fields)
+    return batch
 
 
 def _stats(batches):
@@ -170,7 +202,10 @@ def batch_list(request):
             return redirect('batch_list')
         try:
             batch, warnings = import_workbook(
-                upload, upload.name, image_model=_clean_model(request.POST.get('model')),
+                upload,
+                upload.name,
+                image_model=_clean_model(request.POST.get('image_model', request.POST.get('model'))),
+                vision_model=_clean_vision_model(request.POST.get('vision_model')),
             )
         except ImportError as exc:
             messages.error(request, str(exc))
@@ -273,9 +308,11 @@ def batch_progress(request, batch_id):
 @require_POST
 def batch_model(request, batch_id):
     batch = get_object_or_404(Batch, pk=batch_id)
-    batch.image_model = _clean_model(request.POST.get('model'))
-    batch.save(update_fields=['image_model', 'updated_at'])
-    messages.success(request, f'之后重试和新图使用 {batch.get_image_model_display()}')
+    _apply_batch_models(batch, request)
+    messages.success(
+        request,
+        f'之后重试和新图使用识图 {batch.get_vision_model_display()}，生图 {batch.get_image_model_display()}',
+    )
     return redirect('batch_detail', batch_id=batch.id)
 
 
@@ -314,19 +351,21 @@ def _requeue_task(task):
 
 @require_POST
 def retry_task(request, task_id):
-    task = get_object_or_404(ImageTask.objects.select_related('product'), pk=task_id)
-    batch_id = task.product.batch_id
+    task = get_object_or_404(ImageTask.objects.select_related('product__batch'), pk=task_id)
+    batch = task.product.batch
     if task.product.vision_status != Product.VisionStatus.SUCCEEDED or not task.prompt:
         messages.error(request, '这一行还没有完成识图，不能单独重生图片')
-        return redirect('batch_detail', batch_id=batch_id)
+        return redirect('batch_detail', batch_id=batch.id)
+    _apply_batch_models(batch, request)
     _requeue_task(task)
-    Batch.objects.filter(pk=batch_id).update(status=Batch.Status.PENDING)
-    return redirect('batch_detail', batch_id=batch_id)
+    Batch.objects.filter(pk=batch.id).update(status=Batch.Status.PENDING)
+    return redirect('batch_detail', batch_id=batch.id)
 
 
 @require_POST
 def retry_failed(request, batch_id):
     batch = get_object_or_404(Batch, pk=batch_id)
+    _apply_batch_models(batch, request)
     vision_ids = list(
         Product.objects.filter(batch=batch, vision_status=Product.VisionStatus.FAILED).values_list('id', flat=True)
     )
@@ -368,7 +407,8 @@ def retry_failed(request, batch_id):
 
 @require_POST
 def retry_vision(request, product_id):
-    product = get_object_or_404(Product, pk=product_id)
+    product = get_object_or_404(Product.objects.select_related('batch'), pk=product_id)
+    _apply_batch_models(product.batch, request)
     product.vision_status = Product.VisionStatus.PENDING
     product.attempts = 0
     product.vision_error = ''

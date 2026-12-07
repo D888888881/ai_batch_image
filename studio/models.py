@@ -15,6 +15,14 @@ IMAGE_MODEL_CHOICES = [
 ]
 DEFAULT_IMAGE_MODEL = 'nano-banana-2'
 
+VISION_MODEL_CHOICES = [
+    ('gpt-6.2-sol', 'gpt-6.2-sol'),
+    ('gpt-5.4-nano-2026-03-17', 'gpt-5.4-nano-2026-03-17'),
+    ('gpt-5-nano', 'gpt-5-nano'),
+    ('gpt-4.1-nano', 'gpt-4.1-nano'),
+]
+DEFAULT_VISION_MODEL = 'gpt-6.2-sol'
+
 
 class Batch(models.Model):
     class Status(models.TextChoices):
@@ -24,6 +32,9 @@ class Batch(models.Model):
         INCOMPLETE = 'incomplete', '有失败'
 
     filename = models.CharField('文件名', max_length=255)
+    vision_model = models.CharField(
+        '识图模型', max_length=64, choices=VISION_MODEL_CHOICES, default=DEFAULT_VISION_MODEL,
+    )
     image_model = models.CharField(
         '生图模型', max_length=64, choices=IMAGE_MODEL_CHOICES, default=DEFAULT_IMAGE_MODEL,
     )

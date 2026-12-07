@@ -7,7 +7,15 @@ import openpyxl
 from django.conf import settings
 from django.db import transaction
 
-from studio.models import DEFAULT_IMAGE_MODEL, IMAGE_MODEL_CHOICES, Batch, ImageTask, Product
+from studio.models import (
+    DEFAULT_IMAGE_MODEL,
+    DEFAULT_VISION_MODEL,
+    IMAGE_MODEL_CHOICES,
+    VISION_MODEL_CHOICES,
+    Batch,
+    ImageTask,
+    Product,
+)
 from studio.services import cos_store
 from studio.services.creative import MAX_SLOTS
 
@@ -38,7 +46,7 @@ def _count(value):
     return min(number, MAX_SLOTS)
 
 
-def import_workbook(uploaded, filename, image_model=None):
+def import_workbook(uploaded, filename, image_model=None, vision_model=None):
     """解析导入表，写入一个批次。返回 (batch, warnings)。"""
     try:
         workbook = openpyxl.load_workbook(uploaded, data_only=True, read_only=True)
@@ -95,12 +103,15 @@ def import_workbook(uploaded, filename, image_model=None):
         raise ImportError('没有可导入的 ASIN')
 
     with transaction.atomic():
-        allowed = {value for value, _label in IMAGE_MODEL_CHOICES}
-        model = image_model if image_model in allowed else DEFAULT_IMAGE_MODEL
+        allowed_image = {value for value, _label in IMAGE_MODEL_CHOICES}
+        allowed_vision = {value for value, _label in VISION_MODEL_CHOICES}
+        model = image_model if image_model in allowed_image else DEFAULT_IMAGE_MODEL
+        vision = vision_model if vision_model in allowed_vision else DEFAULT_VISION_MODEL
         batch = Batch.objects.create(
             filename=filename or '导入.xlsx',
             status=Batch.Status.PENDING,
             image_model=model,
+            vision_model=vision,
         )
         products = [
             Product(

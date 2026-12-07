@@ -17,9 +17,18 @@
       <div class="stage-actions">
         <span class="fine">一行一个父 ASIN，生成张数决定图1、图2……</span>
         <span class="row">
-          <select class="model-select" name="model" aria-label="生图模型">
-            {% include "studio/model_options.html" with selected=default_image_model %}
-          </select>
+          <label class="model-field">
+            <span>识图模型</span>
+            <select class="model-select" name="vision_model" aria-label="识图模型">
+              {% include "studio/vision_options.html" with selected=default_vision_model %}
+            </select>
+          </label>
+          <label class="model-field">
+            <span>生图模型</span>
+            <select class="model-select" name="image_model" aria-label="生图模型">
+              {% include "studio/model_options.html" with selected=default_image_model %}
+            </select>
+          </label>
           <button type="submit">导入并排队</button>
         </span>
       </div>

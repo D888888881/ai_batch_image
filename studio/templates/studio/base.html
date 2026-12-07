@@ -81,15 +81,21 @@
     }
     .model-select {
       background: #fff; color: var(--ink); border: 1px solid var(--line);
+      max-width: min(260px, 42vw);
     }
+    .model-field {
+      display: inline-flex; flex-direction: column; gap: 4px;
+      color: var(--muted); font-size: 12px;
+    }
+    .retry-failed { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
     .config { position: relative; }
     .config-panel {
       position: absolute; right: 0; top: calc(100% + 8px); z-index: 5;
-      width: 260px; padding: 14px; background: var(--paper);
+      width: 300px; padding: 14px; background: var(--paper);
       border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
     }
     .config-panel label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 8px; }
-    .config-panel .model-select, .config-panel button { width: 100%; margin-top: 8px; }
+    .config-panel .model-select, .config-panel button { width: 100%; margin-top: 8px; max-width: none; }
     button:hover, .button:hover { background: var(--accent-dark); }
     .button.ghost, button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
     button.small { padding: 4px 10px; font-size: 12px; background: var(--bad); }

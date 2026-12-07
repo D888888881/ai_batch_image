@@ -10,16 +10,33 @@
     <div class="row">
       <a class="button ghost" href="{% url 'batch_list' %}">返回</a>
       <a class="button" href="{% url 'batch_export' batch.id %}">导出 Excel</a>
-      <form id="retry-failed" method="post" action="{% url 'retry_failed' batch.id %}" {% if not progress.failed %}hidden{% endif %}>
+      <form id="retry-failed" class="retry-failed" method="post" action="{% url 'retry_failed' batch.id %}" {% if not progress.failed %}hidden{% endif %}>
         {% csrf_token %}
+        <label class="model-field">
+          <span>识图模型</span>
+          <select class="model-select" name="vision_model" aria-label="识图模型">
+            {% include "studio/vision_options.html" with selected=batch.vision_model %}
+          </select>
+        </label>
+        <label class="model-field">
+          <span>生图模型</span>
+          <select class="model-select" name="image_model" aria-label="生图模型">
+            {% include "studio/model_options.html" with selected=batch.image_model %}
+          </select>
+        </label>
         <button class="button" type="submit">重试失败项</button>
       </form>
       <div class="config">
         <button type="button" class="button ghost" id="config-toggle">配置</button>
         <form id="config-panel" class="config-panel" method="post" action="{% url 'batch_model' batch.id %}" hidden>
           {% csrf_token %}
+          <label>识图模型
+            <select class="model-select" name="vision_model" aria-label="识图模型">
+              {% include "studio/vision_options.html" with selected=batch.vision_model %}
+            </select>
+          </label>
           <label>生图模型
-            <select class="model-select" name="model" aria-label="生图模型">
+            <select class="model-select" name="image_model" aria-label="生图模型">
               {% include "studio/model_options.html" with selected=batch.image_model %}
             </select>
           </label>

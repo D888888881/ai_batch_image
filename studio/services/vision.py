@@ -69,7 +69,7 @@ def _parse_json(content):
             raise VisionError('识图结果不是 JSON') from exc
 
 
-def analyze(image_url, title, description, bullets):
+def analyze(image_url, title, description, bullets, model=None):
     if not settings.OPENAI_API_KEY:
         raise VisionError('未配置 OPENAI_API_KEY')
     if not str(image_url or '').strip():
@@ -79,8 +79,9 @@ def analyze(image_url, title, description, bullets):
         f'描述：{_clip(description)}\n'
         f'五点：{_clip(bullets)}'
     )
+    chosen = str(model or settings.VISION_MODEL or '').strip() or settings.VISION_MODEL
     payload = {
-        'model': settings.VISION_MODEL,
+        'model': chosen,
         'messages': [
             {
                 'role': 'user',
