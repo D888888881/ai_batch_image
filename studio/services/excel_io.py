@@ -11,7 +11,6 @@ from studio.models import (
     DEFAULT_IMAGE_MODEL,
     DEFAULT_VISION_MODEL,
     IMAGE_MODEL_CHOICES,
-    VISION_MODEL_CHOICES,
     Batch,
     ImageTask,
     Product,
@@ -104,9 +103,8 @@ def import_workbook(uploaded, filename, image_model=None, vision_model=None):
 
     with transaction.atomic():
         allowed_image = {value for value, _label in IMAGE_MODEL_CHOICES}
-        allowed_vision = {value for value, _label in VISION_MODEL_CHOICES}
         model = image_model if image_model in allowed_image else DEFAULT_IMAGE_MODEL
-        vision = vision_model if vision_model in allowed_vision else DEFAULT_VISION_MODEL
+        vision = str(vision_model or '').strip()[:128] or DEFAULT_VISION_MODEL
         batch = Batch.objects.create(
             filename=filename or '导入.xlsx',
             status=Batch.Status.PENDING,

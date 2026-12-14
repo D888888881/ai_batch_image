@@ -15,6 +15,7 @@ IMAGE_MODEL_CHOICES = [
 ]
 DEFAULT_IMAGE_MODEL = 'nano-banana-2'
 
+# 旧页面兜底；正式列表来自 CloseAI 同步后的 CatalogModel。
 VISION_MODEL_CHOICES = [
     ('gpt-6.2-sol', 'gpt-6.2-sol'),
     ('gpt-5.4-nano-2026-03-17', 'gpt-5.4-nano-2026-03-17'),
@@ -30,17 +31,24 @@ class Batch(models.Model):
         RUNNING = 'running', '进行中'
         COMPLETED = 'completed', '已完成'
         INCOMPLETE = 'incomplete', '有失败'
+        STOPPED = 'stopped', '已停止'
 
     filename = models.CharField('文件名', max_length=255)
     vision_model = models.CharField(
-        '识图模型', max_length=64, choices=VISION_MODEL_CHOICES, default=DEFAULT_VISION_MODEL,
+        '识图模型', max_length=128, default=DEFAULT_VISION_MODEL,
     )
     image_model = models.CharField(
-        '生图模型', max_length=64, choices=IMAGE_MODEL_CHOICES, default=DEFAULT_IMAGE_MODEL,
+        '生图模型', max_length=128, default=DEFAULT_IMAGE_MODEL,
     )
     status = models.CharField(
         '状态', max_length=16, choices=Status.choices, default=Status.PENDING,
     )
+
+    def get_vision_model_display(self):
+        return self.vision_model or DEFAULT_VISION_MODEL
+
+    def get_image_model_display(self):
+        return self.image_model or DEFAULT_IMAGE_MODEL
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
 
@@ -135,3 +143,34 @@ class ImageTask(models.Model):
 
     def __str__(self):
         return f'{self.product.parent_asin} 图{self.slot}'
+
+
+class CatalogModel(models.Model):
+    class Kind(models.TextChoices):
+        VISION = 'vision', '识图'
+        IMAGE = 'image', '生图'
+
+    model_id = models.CharField('模型', max_length=128)
+    vendor = models.CharField('厂家', max_length=64, default='other')
+    kind = models.CharField('用途', max_length=16, choices=Kind.choices)
+    category = models.CharField('分类', max_length=32, blank=True)
+    prompt_price = models.CharField('输入价', max_length=32, blank=True)
+    completion_price = models.CharField('输出价', max_length=32, blank=True)
+    image_input = models.BooleanField(default=False)
+    image_output = models.BooleanField(default=False)
+    is_available = models.BooleanField(default=True)
+    synced_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['kind', 'is_available', 'vendor']),
+            models.Index(fields=['model_id']),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=['kind', 'model_id'], name='uniq_catalog_kind_model'),
+        ]
+        verbose_name = '模型目录'
+        verbose_name_plural = '模型目录'
+
+    def __str__(self):
+        return f'{self.kind}:{self.model_id}'

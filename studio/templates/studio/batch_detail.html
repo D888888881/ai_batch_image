@@ -10,20 +10,29 @@
     <div class="row">
       <a class="button ghost" href="{% url 'batch_list' %}">返回</a>
       <a class="button" href="{% url 'batch_export' batch.id %}">导出 Excel</a>
+      <form id="stop-batch" method="post" action="{% url 'stop_batch' batch.id %}" {% if batch.status == 'stopped' or not progress.active %}hidden{% endif %}>
+        {% csrf_token %}
+        <button class="button" type="submit">停止生图</button>
+      </form>
+      <form id="resume-batch" method="post" action="{% url 'resume_batch' batch.id %}" {% if batch.status != 'stopped' %}hidden{% endif %}>
+        {% csrf_token %}
+        <button class="button" type="submit">继续生图</button>
+      </form>
       <form id="retry-failed" class="retry-failed" method="post" action="{% url 'retry_failed' batch.id %}" {% if not progress.failed %}hidden{% endif %}>
         {% csrf_token %}
         <label class="model-field">
           <span>识图模型</span>
-          <select class="model-select" name="vision_model" aria-label="识图模型">
+          <select class="model-select" name="vision_model" data-model-kind="vision" aria-label="识图模型">
             {% include "studio/vision_options.html" with selected=batch.vision_model %}
           </select>
         </label>
         <label class="model-field">
           <span>生图模型</span>
-          <select class="model-select" name="image_model" aria-label="生图模型">
+          <select class="model-select" name="image_model" data-model-kind="image" aria-label="生图模型">
             {% include "studio/model_options.html" with selected=batch.image_model %}
           </select>
         </label>
+        <button type="button" class="button ghost" data-refresh-models>刷新模型</button>
         <button class="button" type="submit">重试失败项</button>
       </form>
       <div class="config">
@@ -31,15 +40,16 @@
         <form id="config-panel" class="config-panel" method="post" action="{% url 'batch_model' batch.id %}" hidden>
           {% csrf_token %}
           <label>识图模型
-            <select class="model-select" name="vision_model" aria-label="识图模型">
+            <select class="model-select" name="vision_model" data-model-kind="vision" aria-label="识图模型">
               {% include "studio/vision_options.html" with selected=batch.vision_model %}
             </select>
           </label>
           <label>生图模型
-            <select class="model-select" name="image_model" aria-label="生图模型">
+            <select class="model-select" name="image_model" data-model-kind="image" aria-label="生图模型">
               {% include "studio/model_options.html" with selected=batch.image_model %}
             </select>
           </label>
+          <button type="button" class="button ghost" data-refresh-models style="width:100%;margin-top:8px;">刷新模型</button>
           <button type="submit">保存</button>
         </form>
       </div>
@@ -150,13 +160,19 @@
       document.getElementById("failed").textContent = data.failed;
       const retryFailed = document.getElementById("retry-failed");
       if (retryFailed) retryFailed.hidden = !data.failed;
+      const stopBatch = document.getElementById("stop-batch");
+      const resumeBatch = document.getElementById("resume-batch");
+      if (stopBatch) stopBatch.hidden = !!data.stopped || !data.active;
+      if (resumeBatch) resumeBatch.hidden = !data.stopped;
       document.getElementById("total").textContent = data.total;
       setPill(document.getElementById("batch-status"), data.status, data.status_label);
       const width = data.total ? Math.round(data.succeeded / data.total * 100) : 0;
       document.getElementById("bar").style.width = width + "%";
       const cursor = document.getElementById("cursor");
       if (cursor) {
-        cursor.textContent = data.current_asin
+        cursor.textContent = data.stopped
+          ? "ASIN " + data.asin_done + " / " + data.asin_total + "，这一批已停止。点继续生图后从排队位置接着跑。"
+          : data.current_asin
           ? "ASIN " + data.asin_done + " / " + data.asin_total + "，当前 " + data.current_asin + "（第 " + data.current_index + " 个）。中断后从这一行继续。"
           : data.failed
             ? "ASIN " + data.asin_done + " / " + data.asin_total + "，这一批已结束，还有 " + data.failed + " 张失败。"
@@ -193,14 +209,14 @@
           if (form) form.hidden = !task.can_retry;
         });
       });
-      return data.active;
+      return data.active || data.stopped;
     }
     async function tick() {
       try {
         const response = await fetch(progressUrl, {headers: {"Accept": "application/json"}});
         if (!response.ok) throw new Error("progress");
-        const active = apply(await response.json());
-        if (active) setTimeout(tick, 2000);
+        const keep = apply(await response.json());
+        if (keep) setTimeout(tick, 2000);
       } catch (error) {
         setTimeout(tick, 4000);
       }

@@ -13,33 +13,38 @@ from studio.models import (
     DEFAULT_IMAGE_MODEL,
     DEFAULT_VISION_MODEL,
     IMAGE_MODEL_CHOICES,
-    VISION_MODEL_CHOICES,
     Batch,
     ImageTask,
     Product,
 )
+from studio.services import closeai_catalog
 from studio.services.excel_io import ImportError, export_batch, import_workbook, task_display_url
 from studio.services.worker import _saved_file, _temporary_url, refresh_batch
 
 FAILED_IMAGE = {ImageTask.Status.FAILED, ImageTask.Status.VIOLATION}
 OPEN_VISION = {Product.VisionStatus.PENDING, Product.VisionStatus.RUNNING}
-ALLOWED_IMAGE_MODELS = {value for value, _label in IMAGE_MODEL_CHOICES}
-ALLOWED_VISION_MODELS = {value for value, _label in VISION_MODEL_CHOICES}
+FALLBACK_IMAGE_MODELS = {value for value, _label in IMAGE_MODEL_CHOICES}
 BATCH_PAGE_SIZE = 40
 PRODUCT_PAGE_SIZE = 20
 ASIN_PAGE_SIZE = 20
 
 
 def _clean_model(value):
-    if value in ALLOWED_IMAGE_MODELS:
-        return value
+    text = str(value or '').strip()
+    if not text:
+        return DEFAULT_IMAGE_MODEL
+    try:
+        allowed = closeai_catalog.allowed_model_ids('image')
+    except Exception:
+        allowed = FALLBACK_IMAGE_MODELS
+    if text in allowed or text in FALLBACK_IMAGE_MODELS:
+        return text
     return DEFAULT_IMAGE_MODEL
 
 
 def _clean_vision_model(value):
-    if value in ALLOWED_VISION_MODELS:
-        return value
-    return DEFAULT_VISION_MODEL
+    text = str(value or '').strip()
+    return text[:128] if text else DEFAULT_VISION_MODEL
 
 
 def _apply_batch_models(batch, request):
@@ -127,7 +132,8 @@ def _batch_summary(batch):
         'total': counts['total'] or 0,
         'succeeded': counts['succeeded'] or 0,
         'failed': counts['failed'] or 0,
-        'active': vision_open or (counts['running'] or 0) > 0,
+        'active': batch.status != Batch.Status.STOPPED and (vision_open or (counts['running'] or 0) > 0),
+        'stopped': batch.status == Batch.Status.STOPPED,
         'asin_total': asin_total,
         'asin_done': asin_total - asin_open,
         'current_asin': current_asin,
@@ -297,11 +303,13 @@ def batch_detail(request, batch_id):
 
 def batch_progress(request, batch_id):
     batch = get_object_or_404(Batch, pk=batch_id)
-    refresh_batch(batch.id)
-    batch.refresh_from_db(fields=['status'])
+    if batch.status != Batch.Status.STOPPED:
+        refresh_batch(batch.id)
+        batch.refresh_from_db(fields=['status'])
     page = Paginator(_product_queryset(batch), PRODUCT_PAGE_SIZE).get_page(_page_number(request))
     payload = _batch_summary(batch)
     payload['products'] = _serialize_products(page.object_list)
+    payload['stopped'] = batch.status == Batch.Status.STOPPED
     return JsonResponse(payload, json_dumps_params={'ensure_ascii': False})
 
 
@@ -313,6 +321,52 @@ def batch_model(request, batch_id):
         request,
         f'之后重试和新图使用识图 {batch.get_vision_model_display()}，生图 {batch.get_image_model_display()}',
     )
+    return redirect('batch_detail', batch_id=batch.id)
+
+
+@require_POST
+def refresh_models(request):
+    try:
+        stats = closeai_catalog.sync_models()
+    except closeai_catalog.CatalogError as exc:
+        if request.headers.get('Accept', '').find('application/json') >= 0 or request.GET.get('format') == 'json':
+            return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+        messages.error(request, str(exc))
+        return redirect(request.META.get('HTTP_REFERER') or 'batch_list')
+    payload = {
+        'ok': True,
+        'vision_count': stats['vision'],
+        'image_count': stats['image'],
+        'synced_at': stats['synced_at'],
+        'vision_groups': closeai_catalog.grouped_options('vision'),
+        'image_groups': closeai_catalog.grouped_options('image'),
+    }
+    if request.headers.get('Accept', '').find('application/json') >= 0 or request.GET.get('format') == 'json':
+        return JsonResponse(payload, json_dumps_params={'ensure_ascii': False})
+    messages.success(
+        request,
+        f'已刷新模型：识图 {stats["vision"]} 个，生图 {stats["image"]} 个。',
+    )
+    return redirect(request.META.get('HTTP_REFERER') or 'batch_list')
+
+
+@require_POST
+def stop_batch(request, batch_id):
+    batch = get_object_or_404(Batch, pk=batch_id)
+    Batch.objects.filter(pk=batch.id).update(status=Batch.Status.STOPPED)
+    messages.success(
+        request,
+        '已停止这一批：排队任务不会再领取；进行中的会在当前步骤停下，稍后可点继续生图。',
+    )
+    return redirect('batch_detail', batch_id=batch.id)
+
+
+@require_POST
+def resume_batch(request, batch_id):
+    batch = get_object_or_404(Batch, pk=batch_id)
+    Batch.objects.filter(pk=batch.id).update(status=Batch.Status.PENDING)
+    refresh_batch(batch.id)
+    messages.success(request, '已继续这一批，工人会重新领取排队任务。')
     return redirect('batch_detail', batch_id=batch.id)
 
 

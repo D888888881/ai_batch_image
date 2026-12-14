@@ -422,6 +422,42 @@ class QueueTests(TestCase):
         self.batch.refresh_from_db()
         self.assertEqual(self.batch.status, Batch.Status.INCOMPLETE)
 
+    def test_stopped_batch_is_not_claimed(self):
+        self.batch.status = Batch.Status.STOPPED
+        self.batch.save(update_fields=['status'])
+        self.assertIsNone(claim_vision())
+        product = self.batch.products.first()
+        product.vision_status = Product.VisionStatus.SUCCEEDED
+        product.save(update_fields=['vision_status'])
+        task = product.tasks.first()
+        task.status = ImageTask.Status.PENDING
+        task.prompt = 'white background'
+        task.save()
+        self.assertIsNone(claim_image())
+
+    def test_stopped_batch_finishes_when_no_open_work(self):
+        Product.objects.filter(batch=self.batch).update(vision_status=Product.VisionStatus.SUCCEEDED)
+        ImageTask.objects.filter(product__batch=self.batch).update(
+            status=ImageTask.Status.SUCCEEDED,
+            prompt='keep',
+        )
+        self.batch.status = Batch.Status.STOPPED
+        self.batch.save(update_fields=['status'])
+        refresh_batch(self.batch.id)
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.status, Batch.Status.COMPLETED)
+
+    def test_stopped_batch_stays_stopped_while_open_work_remains(self):
+        product = self.batch.products.first()
+        product.vision_status = Product.VisionStatus.SUCCEEDED
+        product.save(update_fields=['vision_status'])
+        ImageTask.objects.filter(product=product).update(status=ImageTask.Status.PENDING, prompt='keep')
+        self.batch.status = Batch.Status.STOPPED
+        self.batch.save(update_fields=['status'])
+        refresh_batch(self.batch.id)
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.status, Batch.Status.STOPPED)
+
     def test_download_failure_keeps_the_paid_result(self):
         product = self.batch.products.get(parent_asin='B0QUEUE001')
         product.vision_status = Product.VisionStatus.SUCCEEDED
@@ -534,6 +570,7 @@ class PageTests(TestCase):
         self.assertRedirects(response, reverse('batch_detail', args=[batch.id]))
 
         detail = self.client.get(reverse('batch_detail', args=[batch.id]))
+        self.assertContains(detail, '停止生图')
         self.assertContains(detail, 'id="viewer"')
         self.assertContains(detail, 'data-preview="https://example.com/lamp.jpg"')
         self.assertNotContains(detail, 'target="_blank"')
@@ -549,6 +586,31 @@ class PageTests(TestCase):
         self.assertEqual(body['total'], 2)
         self.assertEqual(body['products'][0]['asin'], 'B0PAGE0001')
         self.assertEqual(len(body['products']), 1)
+
+        stopped = self.client.post(reverse('stop_batch', args=[batch.id]))
+        self.assertRedirects(stopped, reverse('batch_detail', args=[batch.id]))
+        batch.refresh_from_db()
+        self.assertEqual(batch.status, Batch.Status.STOPPED)
+        stopped_progress = self.client.get(reverse('batch_progress', args=[batch.id])).json()
+        self.assertTrue(stopped_progress['stopped'])
+        self.assertFalse(stopped_progress['active'])
+        with patch('studio.views.closeai_catalog.sync_models', return_value={
+            'vision': 2, 'image': 1, 'synced_at': '2026-01-01T00:00:00+00:00',
+        }), patch('studio.views.closeai_catalog.grouped_options', side_effect=lambda kind: [{
+            'vendor': 'openai', 'label': 'OpenAI',
+            'models': [{'id': 'gpt-6.2-sol', 'label': 'gpt-6.2-sol'}],
+        }] if kind == 'vision' else [{
+            'vendor': 'grsai', 'label': 'Grsai 生图',
+            'models': [{'id': 'nano-banana-2', 'label': 'nano-banana-2'}],
+        }]):
+            refreshed = self.client.post(
+                reverse('refresh_models') + '?format=json',
+                HTTP_ACCEPT='application/json',
+            )
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertTrue(refreshed.json()['ok'])
+        resumed = self.client.post(reverse('resume_batch', args=[batch.id]))
+        self.assertRedirects(resumed, reverse('batch_detail', args=[batch.id]))
 
         exported = self.client.get(reverse('batch_export', args=[batch.id]))
         self.assertEqual(exported.status_code, 200)

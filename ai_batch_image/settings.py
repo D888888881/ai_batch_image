@@ -125,6 +125,9 @@ OPENAI_BASE_URL = os.environ.get('OPENAI_BASE_URL', 'https://api.openai-proxy.or
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 VISION_MODEL = os.environ.get('VISION_MODEL', 'gpt-6.2-sol')
 
+CLOSEAI_PLATFORM_URL = os.environ.get('CLOSEAI_PLATFORM_URL', 'https://platform.closeai-asia.com').rstrip('/')
+CLOSEAI_PLATFORM_TOKEN = os.environ.get('CLOSEAI_PLATFORM_TOKEN', '')
+
 GEN_CONCURRENCY = int(os.environ.get('GEN_CONCURRENCY', '20'))
 VISION_CONCURRENCY = int(os.environ.get('VISION_CONCURRENCY', '20'))
 MAX_ATTEMPTS = int(os.environ.get('MAX_ATTEMPTS', '3'))

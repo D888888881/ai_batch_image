@@ -1,3 +1,9 @@
-{% for value, label in vision_models %}
-  <option value="{{ value }}" {% if value == selected %}selected{% endif %}>{{ label }}</option>
+{% for group in vision_model_groups %}
+  <optgroup label="{{ group.label }}">
+    {% for item in group.models %}
+      <option value="{{ item.id }}" {% if item.id == selected %}selected{% endif %}>{{ item.label }}</option>
+    {% endfor %}
+  </optgroup>
+{% empty %}
+  <option value="{{ selected|default:default_vision_model }}" selected>{{ selected|default:default_vision_model }}</option>
 {% endfor %}

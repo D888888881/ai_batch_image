@@ -95,6 +95,7 @@ def claim_vision():
         product = (
             Product.objects.select_for_update(skip_locked=True)
             .filter(vision_status=Product.VisionStatus.PENDING)
+            .exclude(batch__status=Batch.Status.STOPPED)
             .filter(Q(locked_until__isnull=True) | Q(locked_until__lt=now))
             .filter(Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now))
             .order_by('id')
@@ -122,6 +123,7 @@ def claim_image(exclude_ids=None):
             product__vision_status=Product.VisionStatus.SUCCEEDED,
             status__in=[ImageTask.Status.PENDING, ImageTask.Status.SUBMITTED],
         )
+        .exclude(product__batch__status=Batch.Status.STOPPED)
         .filter(Q(locked_until__isnull=True) | Q(locked_until__lt=now))
         .filter(Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now))
         .exclude(prompt='')
@@ -137,6 +139,7 @@ def claim_image(exclude_ids=None):
             ImageTask.objects.select_for_update(skip_locked=True)
             .filter(id__in=candidate_ids)
             .filter(status__in=[ImageTask.Status.PENDING, ImageTask.Status.SUBMITTED])
+            .exclude(product__batch__status=Batch.Status.STOPPED)
             .filter(Q(locked_until__isnull=True) | Q(locked_until__lt=now))
             .order_by('id')
             .first()
@@ -147,6 +150,10 @@ def claim_image(exclude_ids=None):
         task.locked_until = now + _image_lease()
         task.save(update_fields=['locked_by', 'locked_until'])
         return task.id, token
+
+
+def _batch_stopped(batch_id):
+    return Batch.objects.filter(pk=batch_id, status=Batch.Status.STOPPED).exists()
 
 
 def refresh_batch(batch_id):
@@ -161,6 +168,9 @@ def refresh_batch(batch_id):
             ).exists()
         )
         new_status = Batch.Status.INCOMPLETE if has_failure else Batch.Status.COMPLETED
+    elif Batch.objects.filter(pk=batch_id, status=Batch.Status.STOPPED).exists():
+        # 还有未完成任务时保持已停止，避免被轮询改回进行中。
+        return
     else:
         started = (
             Product.objects.filter(batch_id=batch_id).exclude(vision_status=Product.VisionStatus.PENDING).exists()
@@ -171,15 +181,42 @@ def refresh_batch(batch_id):
 
 
 def _extend_product(product_id, token):
+    product = Product.objects.filter(pk=product_id, locked_by=token).select_related('batch').first()
+    if product is None:
+        return False
+    if product.batch.status == Batch.Status.STOPPED:
+        return False
     return Product.objects.filter(pk=product_id, locked_by=token).update(
         locked_until=timezone.now() + timedelta(seconds=settings.VISION_LEASE_SECONDS)
     ) == 1
 
 
 def _extend_image(task_id, token):
+    task = ImageTask.objects.filter(pk=task_id, locked_by=token).select_related('product__batch').first()
+    if task is None:
+        return False
+    if task.product.batch.status == Batch.Status.STOPPED:
+        return False
     return ImageTask.objects.filter(pk=task_id, locked_by=token).update(
         locked_until=timezone.now() + _image_lease()
     ) == 1
+
+
+def _release_vision_lock(product_id, token, pending=False):
+    fields = {
+        'locked_by': '',
+        'locked_until': None,
+    }
+    if pending:
+        fields['vision_status'] = Product.VisionStatus.PENDING
+    Product.objects.filter(pk=product_id, locked_by=token).update(**fields)
+
+
+def _release_image_lock(task_id, token):
+    ImageTask.objects.filter(pk=task_id, locked_by=token).update(
+        locked_by='',
+        locked_until=None,
+    )
 
 
 def _is_transient(message):
@@ -243,6 +280,9 @@ def process_vision(product_id, token):
         product = Product.objects.select_related('batch').get(pk=product_id)
         if product.locked_by != token:
             return
+        if product.batch.status == Batch.Status.STOPPED:
+            _release_vision_lock(product_id, token, pending=True)
+            return
         vision_model = product.batch.vision_model or settings.VISION_MODEL
         logger.info('识图 %s 模型 %s', product.parent_asin, vision_model)
         with heartbeat(lambda: _extend_product(product_id, token)) as beat:
@@ -253,7 +293,11 @@ def process_vision(product_id, token):
                 product.bullets,
                 model=vision_model,
             )
-            if not beat.ok():
+            if _batch_stopped(product.batch_id):
+                # 识图请求已经花出去了，仍写入结果；生图会因已停止不再领取。
+                pass
+            elif not beat.ok():
+                _release_vision_lock(product_id, token, pending=True)
                 return
             prompts = creative.build_prompts(brief, product.image_count)
             with transaction.atomic():
@@ -420,6 +464,9 @@ def process_image(task_id, token):
         if not task.prompt:
             _fail_image(task, token, '没有提示词')
             return
+        if task.product.batch.status == Batch.Status.STOPPED:
+            _release_image_lock(task_id, token)
+            return
         if not cos_store.enabled():
             _fail_image(task, token, '未配置腾讯云 COS')
             return
@@ -446,7 +493,11 @@ def process_image(task_id, token):
         ready_url = _temporary_url(task.result_url)
         local = _saved_file(task)
         temp_dir = None
+        batch_id = task.product.batch_id
         with heartbeat(lambda: _extend_image(task_id, token)) as beat:
+            if _batch_stopped(batch_id):
+                _release_image_lock(task_id, token)
+                return
             if local is None and not ready_url and not remote_id:
                 remote_id, ready_url = grsai.submit(
                     task.prompt,
@@ -464,6 +515,9 @@ def process_image(task_id, token):
                     return
                 task.remote_id = remote_id
                 task.result_url = ready_url or task.result_url
+                if _batch_stopped(batch_id):
+                    _release_image_lock(task_id, token)
+                    return
             if local is None and not ready_url:
                 try:
                     ready_url = grsai.poll(remote_id, beat.ok, settings.IMAGE_POLL_TIMEOUT)
@@ -472,16 +526,22 @@ def process_image(task_id, token):
                     _release_for_later(task, token, '仍在生成，继续查询')
                     return
                 if not ready_url:
+                    _release_image_lock(task_id, token)
                     return
                 if not _own(task_id, token, result_url=ready_url[:2000]):
                     return
                 task.result_url = ready_url
+                if _batch_stopped(batch_id):
+                    _release_image_lock(task_id, token)
+                    return
             if local is None:
-                if not beat.ok():
+                if _batch_stopped(batch_id) or not beat.ok():
+                    _release_image_lock(task_id, token)
                     return
                 temp_dir = tempfile.TemporaryDirectory(prefix='gen-')
                 local = grsai.download(ready_url, Path(temp_dir.name) / f'{task.slot}.jpg')
-            if not beat.ok():
+            if _batch_stopped(batch_id) or not beat.ok():
+                _release_image_lock(task_id, token)
                 return
             key = cos_store.object_key(
                 task.product.batch_id,

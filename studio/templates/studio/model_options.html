@@ -1,3 +1,11 @@
-{% for value, label in image_models %}
-  <option value="{{ value }}" {% if value == selected %}selected{% endif %}>{{ label }}</option>
+{% for group in image_model_groups %}
+  <optgroup label="{{ group.label }}">
+    {% for item in group.models %}
+      <option value="{{ item.id }}" {% if item.id == selected %}selected{% endif %}>{{ item.label }}</option>
+    {% endfor %}
+  </optgroup>
+{% empty %}
+  {% for value, label in image_models %}
+    <option value="{{ value }}" {% if value == selected %}selected{% endif %}>{{ label }}</option>
+  {% endfor %}
 {% endfor %}

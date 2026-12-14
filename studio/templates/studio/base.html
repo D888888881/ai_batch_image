@@ -176,6 +176,7 @@
     .pill { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 8px; font-size: 12px; background: #f3ece4; color: var(--muted); }
     .pill.succeeded, .pill.completed { background: var(--good-bg); color: var(--good); }
     .pill.incomplete { background: var(--wait-bg); color: var(--wait); }
+    .pill.stopped { background: #efe8e2; color: #5c534b; }
     .pill.failed, .pill.violation { background: var(--bad-bg); color: var(--bad); }
     .pill.running, .pill.submitted { background: var(--run-bg); color: var(--run); }
     .pill.pending, .pill.waiting { background: var(--wait-bg); color: var(--wait); }
@@ -274,6 +275,73 @@
     });
     document.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && !viewer.hidden) closeViewer();
+    });
+
+    function csrfToken() {
+      const node = document.querySelector("[name=csrfmiddlewaretoken]");
+      return node ? node.value : "";
+    }
+    function fillModelSelect(select, groups) {
+      if (!select || !groups) return;
+      const selected = select.value;
+      select.replaceChildren();
+      groups.forEach(function (group) {
+        const optgroup = document.createElement("optgroup");
+        optgroup.label = group.label;
+        (group.models || []).forEach(function (item) {
+          const option = document.createElement("option");
+          option.value = item.id;
+          option.textContent = item.label;
+          if (item.id === selected) option.selected = true;
+          optgroup.appendChild(option);
+        });
+        select.appendChild(optgroup);
+      });
+      if (selected && !select.value) {
+        const option = document.createElement("option");
+        option.value = selected;
+        option.textContent = selected + "（当前）";
+        option.selected = true;
+        select.appendChild(option);
+      }
+    }
+    document.querySelectorAll("[data-refresh-models]").forEach(function (button) {
+      button.addEventListener("click", async function () {
+        button.disabled = true;
+        const old = button.textContent;
+        button.textContent = "刷新中…";
+        try {
+          const response = await fetch("{% url 'refresh_models' %}?format=json", {
+            method: "POST",
+            headers: {
+              "Accept": "application/json",
+              "X-CSRFToken": csrfToken(),
+            },
+          });
+          const data = await response.json();
+          if (!response.ok || !data.ok) throw new Error(data.error || "刷新失败");
+          document.querySelectorAll('select[data-model-kind="vision"]').forEach(function (select) {
+            fillModelSelect(select, data.vision_groups);
+          });
+          document.querySelectorAll('select[data-model-kind="image"]').forEach(function (select) {
+            fillModelSelect(select, data.image_groups);
+          });
+          document.querySelectorAll("[data-catalog-synced]").forEach(function (node) {
+            node.textContent = data.synced_at
+              ? "最近同步 " + data.synced_at + " · 识图 " + data.vision_count + " · 生图 " + data.image_count
+              : "";
+          });
+          button.textContent = "已刷新";
+        } catch (error) {
+          button.textContent = "刷新失败";
+          alert(error.message || "刷新模型失败");
+        } finally {
+          setTimeout(function () {
+            button.disabled = false;
+            button.textContent = old;
+          }, 1200);
+        }
+      });
     });
   </script>
 </body>
